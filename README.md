@@ -14,7 +14,7 @@ Generate and share GitHub permalinks for code selections directly from Neovim.
 
 ```lua
 {
-  "shahnewaz-labib/git-remote-line",
+  "shahnewaz-labib/git-remote-line.nvim",
   config = function()
     require("git-remote-line").setup()
     vim.keymap.set({ "n", "v" }, "<leader>grl", ":GRL copy<CR>", { desc = "Copy GitHub permalink" })

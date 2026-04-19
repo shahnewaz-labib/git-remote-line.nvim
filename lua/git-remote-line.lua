@@ -1,27 +1,16 @@
 local Menu = require("nui.menu")
 
---@return number
-local get_cursor_line_number = function()
-	local line_no, _ = unpack(vim.api.nvim_win_get_cursor(0))
-	return line_no
-end
-
 --@return number, number
 local get_cursor_line_range = function()
-	local start_line = get_cursor_line_number()
-	local end_line = start_line
+	local visual_start = vim.api.nvim_buf_get_mark(0, "<")
+	local visual_end = vim.api.nvim_buf_get_mark(0, ">")
 
-	if vim.fn.exists("*nvim_buf_get_mark") == 1 then
-		local visual_start = vim.api.nvim_buf_get_mark(0, "<")
-		local visual_end = vim.api.nvim_buf_get_mark(0, ">")
-
-		if visual_start[1] ~= 0 and visual_end[1] ~= 0 then
-			start_line = visual_start[1]
-			end_line = visual_end[1]
-		end
+	if visual_start[1] ~= 0 and visual_end[1] ~= 0 then
+		return visual_start[1], visual_end[1]
 	end
 
-	return start_line, end_line
+	local line_no = vim.api.nvim_win_get_cursor(0)[1]
+	return line_no, line_no
 end
 
 --@param url string
@@ -68,25 +57,22 @@ local function get_commit_hash(remote_name, branch)
 
 	if remote_hash and remote_hash ~= "" then
 		return remote_hash
-	else
-		print("Warning: Using local HEAD, couldn't find commit on remote")
-		return vim.fn.system("git rev-parse HEAD"):gsub("%s+", "")
 	end
+	print("Warning: Using local HEAD, couldn't find commit on remote")
+	return vim.fn.system("git rev-parse HEAD"):gsub("%s+", "")
 end
 
 -- Get file's path relative to git repo root
 local function get_file_relative_path()
-	local file_path = vim.fn.expand("%:p")
-	return vim.fn.system("git ls-files --full-name " .. vim.fn.shellescape(file_path)):gsub("%s+", "")
+	return vim.fn.system("git ls-files --full-name " .. vim.fn.shellescape(vim.fn.expand("%:p"))):gsub("%s+", "")
 end
 
 -- Build GitHub URL with line numbers
 local function build_url_with_lines(repo_url, commit_hash, relative_path, start_line, end_line)
-	if end_line and end_line ~= start_line then
-		return string.format("%s/blob/%s/%s#L%d-L%d", repo_url, commit_hash, relative_path, start_line, end_line)
-	else
+	if not end_line or end_line == start_line then
 		return string.format("%s/blob/%s/%s#L%d", repo_url, commit_hash, relative_path, start_line)
 	end
+	return string.format("%s/blob/%s/%s#L%d-L%d", repo_url, commit_hash, relative_path, start_line, end_line)
 end
 
 --@param start_line number
@@ -133,28 +119,34 @@ local build_github_url = function(start_line, end_line, callback)
 		on_submit = function(item)
 			local remote_name, remote_url = extract_remote_info(item.text)
 
-			if remote_name then
-				local repo_url = get_http_repo_url(remote_url)
-				local branch = get_current_branch()
-				local commit_hash = get_commit_hash(remote_name, branch)
-				local relative_path = get_file_relative_path()
-				local url = build_url_with_lines(repo_url, commit_hash, relative_path, start_line, end_line)
-
-				print("URL: " .. url)
-				if callback then
-					callback(url)
-				end
-			else
+			if not remote_name then
 				print("No remote name found")
 				if callback then
 					callback(nil)
 				end
+				return
+			end
+
+			local repo_url = get_http_repo_url(remote_url)
+			local branch = get_current_branch()
+			local commit_hash = get_commit_hash(remote_name, branch)
+			local relative_path = get_file_relative_path()
+			local url = build_url_with_lines(repo_url, commit_hash, relative_path, start_line, end_line)
+
+			print("URL: " .. url)
+			if callback then
+				callback(url)
 			end
 		end,
 	})
 
 	menu:mount()
 end
+
+local mode_handlers = {
+	copy = copy_to_clipboard,
+	open = open_in_browser,
+}
 
 --@param mode string
 --@return nil
@@ -163,10 +155,9 @@ local main = function(mode, start_line, end_line)
 		start_line, end_line = get_cursor_line_range()
 	end
 
-	if mode == "copy" then
-		build_github_url(start_line, end_line, copy_to_clipboard)
-	elseif mode == "open" then
-		build_github_url(start_line, end_line, open_in_browser)
+	local handler = mode_handlers[mode]
+	if handler then
+		build_github_url(start_line, end_line, handler)
 	end
 end
 
@@ -174,18 +165,17 @@ local M = {}
 
 M.setup = function()
 	vim.api.nvim_create_user_command("GRL", function(opts)
-		local mode = opts.args
-		if mode ~= "copy" and mode ~= "open" then
+		if not mode_handlers[opts.args] then
 			print("Invalid mode. Usage: GRL copy|open")
 			return
 		end
-		main(mode, opts.line1, opts.line2)
+		main(opts.args, opts.line1, opts.line2)
 	end, {
 		nargs = 1,
 		range = true,
 		desc = "GitHub Remote Line - Generate GitHub URL for current line(s)",
 		complete = function()
-			return { "copy", "open" }
+			return vim.tbl_keys(mode_handlers)
 		end,
 	})
 end
