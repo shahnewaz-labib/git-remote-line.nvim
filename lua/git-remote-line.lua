@@ -66,9 +66,28 @@ local function get_commit_hash(remote_name, branch)
 	return vim.fn.system("git rev-parse HEAD"):gsub("%s+", "")
 end
 
----@return string
+---@return string|nil
 local function get_file_relative_path()
-	return vim.fn.system("git ls-files --full-name " .. vim.fn.shellescape(vim.fn.expand("%:p"))):gsub("%s+", "")
+	local file = vim.api.nvim_buf_get_name(0)
+	if file == "" then
+		return nil
+	end
+
+	-- quotePath=false keeps non-ASCII paths literal instead of octal-escaped
+	local out = vim.fn.systemlist({
+		"git",
+		"-c",
+		"core.quotePath=false",
+		"ls-files",
+		"--full-name",
+		"--error-unmatch",
+		"--",
+		file,
+	})
+	if vim.v.shell_error ~= 0 or #out ~= 1 then
+		return nil
+	end
+	return out[1]
 end
 
 ---@param relative_path string
@@ -174,7 +193,7 @@ local function build_github_url(start_line, end_line, mode)
 			local commit_hash = get_commit_hash(remote.name, branch)
 			local relative_path = get_file_relative_path()
 
-			if relative_path == "" then
+			if not relative_path then
 				print("File is not tracked by git")
 				return
 			end
