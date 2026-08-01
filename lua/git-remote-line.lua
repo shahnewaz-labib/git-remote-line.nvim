@@ -33,9 +33,10 @@ end
 ---@param git_url string
 ---@return string|nil
 local function parse_github_repo(git_url)
-	local owner, repo = git_url:match("github%.com[:/]([^/]+)/([^%.%s]+)")
+	local owner, repo = git_url:match("github%.com[:/]([^/]+)/([^/%s]+)")
 	if owner and repo then
-		return owner .. "/" .. repo
+		-- only the .git suffix is not part of the name; repo names may contain dots
+		return owner .. "/" .. repo:gsub("%.git$", "")
 	end
 	return nil
 end
