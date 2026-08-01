@@ -55,9 +55,10 @@ local function get_commit_hash(remote_name, branch)
 		vim.fn.shellescape(remote_name),
 		vim.fn.shellescape(branch)
 	)
-	local remote_hash = vim.fn.system(remote_branch_cmd):match("^(%w+)")
+	local out = vim.fn.system(remote_branch_cmd)
+	local remote_hash = vim.v.shell_error == 0 and out:match("^(%x+)")
 
-	if remote_hash and remote_hash ~= "" then
+	if remote_hash then
 		return remote_hash
 	end
 
