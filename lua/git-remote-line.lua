@@ -45,13 +45,12 @@ local function get_commit_hash(remote_name)
 
 	local out = vim.fn.system({ "git", "ls-remote", remote_name, branch })
 	local remote_hash = vim.v.shell_error == 0 and out:match("^(%x+)")
-
 	if remote_hash then
 		return remote_hash
 	end
 
 	print("Warning: Using local HEAD, couldn't find commit on remote")
-	return vim.fn.system("git rev-parse HEAD"):gsub("%s+", "")
+	return vim.fn.system({ "git", "rev-parse", "HEAD" }):gsub("%s+", "")
 end
 
 ---@return string|nil
@@ -83,26 +82,23 @@ end
 ---@param end_line number
 ---@param repo string
 ---@param commit_hash string
----@param no_browser boolean
 ---@return string|nil, string|nil
-local function gh_browse(relative_path, start_line, end_line, repo, commit_hash, no_browser)
-	local path_arg = relative_path .. ":" .. format_line_arg(start_line, end_line)
-	local cmd = { "gh", "browse", path_arg }
-	if no_browser then
-		table.insert(cmd, "--no-browser")
-	end
-	vim.list_extend(cmd, { "--commit=" .. commit_hash, "-R", repo })
+local function gh_browse(relative_path, start_line, end_line, repo, commit_hash)
+	local out = vim.fn.systemlist({
+		"gh",
+		"browse",
+		relative_path .. ":" .. format_line_arg(start_line, end_line),
+		"--no-browser",
+		"--commit=" .. commit_hash,
+		"-R",
+		repo,
+	})
 
-	if no_browser then
-		local result = vim.fn.systemlist(cmd)
-		if vim.v.shell_error ~= 0 or #result == 0 then
-			return nil, table.concat(result, "\n")
-		end
-		return result[1]
+	if vim.v.shell_error ~= 0 or #out == 0 then
+		local err = table.concat(out, "\n")
+		return nil, err ~= "" and err or "gh browse failed"
 	end
-
-	vim.fn.jobstart(cmd)
-	return path_arg
+	return out[1]
 end
 
 ---@return { name: string, url: string, repo: string }[]
@@ -118,12 +114,37 @@ local function get_github_remotes()
 	return remotes
 end
 
+---@param remote { name: string, repo: string }
+---@param start_line number
+---@param end_line number
+---@param mode "copy"|"open"
+local function share_lines(remote, start_line, end_line, mode)
+	local relative_path = get_file_relative_path()
+	if not relative_path then
+		print("File is not tracked by git")
+		return
+	end
+
+	local url, err = gh_browse(relative_path, start_line, end_line, remote.repo, get_commit_hash(remote.name))
+	if not url then
+		print("Failed to generate URL: " .. err)
+		return
+	end
+
+	if mode == "copy" then
+		copy_to_clipboard(url)
+	else
+		vim.ui.open(url)
+		print("Opening in browser: " .. url)
+	end
+end
+
 ---@param start_line number
 ---@param end_line number
 ---@param mode "copy"|"open"
 local function build_github_url(start_line, end_line, mode)
-	local is_git_repo = vim.fn.system("git rev-parse --is-inside-work-tree"):gsub("%s+", "")
-	if is_git_repo ~= "true" then
+	vim.fn.system({ "git", "rev-parse", "--is-inside-work-tree" })
+	if vim.v.shell_error ~= 0 then
 		print("Not a git repo")
 		return
 	end
@@ -177,27 +198,7 @@ local function build_github_url(start_line, end_line, mode)
 				return
 			end
 
-			local commit_hash = get_commit_hash(remote.name)
-			local relative_path = get_file_relative_path()
-
-			if not relative_path then
-				print("File is not tracked by git")
-				return
-			end
-
-			if mode == "copy" then
-				local url, err = gh_browse(relative_path, start_line, end_line, remote.repo, commit_hash, true)
-				if not url then
-					print("Failed to generate URL: " .. (err or "unknown error"))
-					return
-				end
-				print("URL: " .. url)
-				copy_to_clipboard(url)
-				return
-			end
-
-			gh_browse(relative_path, start_line, end_line, remote.repo, commit_hash, false)
-			print("Opening in browser: " .. relative_path)
+			share_lines(remote, start_line, end_line, mode)
 		end,
 	})
 
