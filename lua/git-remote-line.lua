@@ -41,15 +41,15 @@ local function parse_github_repo(git_url)
 	return nil
 end
 
----@return string
-local function get_current_branch()
-	return vim.fn.system("git rev-parse --abbrev-ref HEAD"):gsub("%s+", "")
-end
-
 ---@param remote_name string
----@param branch string
 ---@return string
-local function get_commit_hash(remote_name, branch)
+local function get_commit_hash(remote_name)
+	local branch = vim.fn.system({ "git", "symbolic-ref", "--quiet", "--short", "HEAD" }):gsub("%s+", "")
+	if vim.v.shell_error ~= 0 or branch == "" then
+		-- detached HEAD: the checked-out commit is the one being viewed
+		return vim.fn.system({ "git", "rev-parse", "HEAD" }):gsub("%s+", "")
+	end
+
 	local remote_branch_cmd = string.format(
 		"git ls-remote %s %s",
 		vim.fn.shellescape(remote_name),
@@ -189,8 +189,7 @@ local function build_github_url(start_line, end_line, mode)
 				return
 			end
 
-			local branch = get_current_branch()
-			local commit_hash = get_commit_hash(remote.name, branch)
+			local commit_hash = get_commit_hash(remote.name)
 			local relative_path = get_file_relative_path()
 
 			if not relative_path then
