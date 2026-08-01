@@ -1,18 +1,5 @@
 local Menu = require("nui.menu")
 
----@return number, number
-local function get_cursor_line_range()
-	local visual_start = vim.api.nvim_buf_get_mark(0, "<")
-	local visual_end = vim.api.nvim_buf_get_mark(0, ">")
-
-	if visual_start[1] ~= 0 and visual_end[1] ~= 0 then
-		return visual_start[1], visual_end[1]
-	end
-
-	local line_no = vim.api.nvim_win_get_cursor(0)[1]
-	return line_no, line_no
-end
-
 ---@param start_line number
 ---@param end_line number
 ---@return string
@@ -216,19 +203,6 @@ local function build_github_url(start_line, end_line, mode)
 	menu:mount()
 end
 
----@param mode string
----@param start_line number|nil
----@param end_line number|nil
-local function main(mode, start_line, end_line)
-	if not start_line or not end_line then
-		start_line, end_line = get_cursor_line_range()
-	end
-
-	if mode == "copy" or mode == "open" then
-		build_github_url(start_line, end_line, mode)
-	end
-end
-
 local M = {}
 
 M.setup = function()
@@ -237,7 +211,7 @@ M.setup = function()
 			print("Invalid mode. Usage: GRL copy|open")
 			return
 		end
-		main(opts.args, opts.line1, opts.line2)
+		build_github_url(opts.line1, opts.line2, opts.args)
 	end, {
 		nargs = 1,
 		range = true,
