@@ -1,7 +1,7 @@
 local Menu = require("nui.menu")
 
---@return number, number
-local get_cursor_line_range = function()
+---@return number, number
+local function get_cursor_line_range()
 	local visual_start = vim.api.nvim_buf_get_mark(0, "<")
 	local visual_end = vim.api.nvim_buf_get_mark(0, ">")
 
@@ -13,85 +13,126 @@ local get_cursor_line_range = function()
 	return line_no, line_no
 end
 
---@param url string
---@return nil
-local function open_in_browser(url)
-	if vim.fn.has("mac") == 1 then
-		vim.fn.system("open " .. vim.fn.shellescape(url))
-	elseif vim.fn.has("unix") == 1 then
-		vim.fn.system("xdg-open " .. vim.fn.shellescape(url))
-	elseif vim.fn.has("win32") == 1 then
-		vim.fn.system("start " .. vim.fn.shellescape(url))
+---@param start_line number
+---@param end_line number
+---@return string
+local function format_line_arg(start_line, end_line)
+	if not end_line or end_line == start_line then
+		return tostring(start_line)
 	end
-	print("Opening in browser: " .. url)
+	return string.format("%d-%d", start_line, end_line)
 end
 
---@param url string
---@return nil
+---@param url string
 local function copy_to_clipboard(url)
 	vim.fn.setreg("+", url)
 	vim.fn.setreg('"', url)
-	print("URL Copied to clipboard: " .. url)
+	print("URL copied to clipboard: " .. url)
 end
 
--- Extract remote name and URL from the selected item text
-local function extract_remote_info(text)
-	return text:match("^(%S+)%s+(%S+)")
+---@param git_url string
+---@return string|nil
+local function parse_github_repo(git_url)
+	local owner, repo = git_url:match("github%.com[:/]([^/]+)/([^%.%s]+)")
+	if owner and repo then
+		return owner .. "/" .. repo
+	end
+	return nil
 end
 
--- Convert git URL to GitHub web URL
-local function get_http_repo_url(git_url)
-	return git_url:gsub("git@github.com:", "https://github.com/"):gsub("%.git$", "")
-end
-
--- Get current branch name
+---@return string
 local function get_current_branch()
 	return vim.fn.system("git rev-parse --abbrev-ref HEAD"):gsub("%s+", "")
 end
 
--- Get commit hash, trying remote first and falling back to local
+---@param remote_name string
+---@param branch string
+---@return string
 local function get_commit_hash(remote_name, branch)
-	local remote_branch_cmd =
-		string.format("git ls-remote %s %s", vim.fn.shellescape(remote_name), vim.fn.shellescape(branch))
+	local remote_branch_cmd = string.format(
+		"git ls-remote %s %s",
+		vim.fn.shellescape(remote_name),
+		vim.fn.shellescape(branch)
+	)
 	local remote_hash = vim.fn.system(remote_branch_cmd):match("^(%w+)")
 
 	if remote_hash and remote_hash ~= "" then
 		return remote_hash
 	end
+
 	print("Warning: Using local HEAD, couldn't find commit on remote")
 	return vim.fn.system("git rev-parse HEAD"):gsub("%s+", "")
 end
 
--- Get file's path relative to git repo root
+---@return string
 local function get_file_relative_path()
 	return vim.fn.system("git ls-files --full-name " .. vim.fn.shellescape(vim.fn.expand("%:p"))):gsub("%s+", "")
 end
 
--- Build GitHub URL with line numbers
-local function build_url_with_lines(repo_url, commit_hash, relative_path, start_line, end_line)
-	if not end_line or end_line == start_line then
-		return string.format("%s/blob/%s/%s#L%d", repo_url, commit_hash, relative_path, start_line)
+---@param relative_path string
+---@param start_line number
+---@param end_line number
+---@param repo string
+---@param commit_hash string
+---@param no_browser boolean
+---@return string|nil, string|nil
+local function gh_browse(relative_path, start_line, end_line, repo, commit_hash, no_browser)
+	local path_arg = relative_path .. ":" .. format_line_arg(start_line, end_line)
+	local cmd = { "gh", "browse", path_arg }
+	if no_browser then
+		table.insert(cmd, "--no-browser")
 	end
-	return string.format("%s/blob/%s/%s#L%d-L%d", repo_url, commit_hash, relative_path, start_line, end_line)
+	vim.list_extend(cmd, { "--commit=" .. commit_hash, "-R", repo })
+
+	if no_browser then
+		local result = vim.fn.systemlist(cmd)
+		if vim.v.shell_error ~= 0 or #result == 0 then
+			return nil, table.concat(result, "\n")
+		end
+		return result[1]
+	end
+
+	vim.fn.jobstart(cmd)
+	return path_arg
 end
 
---@param start_line number
---@param end_line number
-local build_github_url = function(start_line, end_line, callback)
+---@return { name: string, url: string, repo: string }[]
+local function get_github_remotes()
+	local remotes = {}
+	for _, name in ipairs(vim.fn.systemlist("git remote")) do
+		local url = vim.fn.system("git remote get-url " .. vim.fn.shellescape(name)):gsub("%s+", "")
+		local repo = parse_github_repo(url)
+		if repo then
+			table.insert(remotes, { name = name, url = url, repo = repo })
+		end
+	end
+	return remotes
+end
+
+---@param start_line number
+---@param end_line number
+---@param mode "copy"|"open"
+local function build_github_url(start_line, end_line, mode)
 	local is_git_repo = vim.fn.system("git rev-parse --is-inside-work-tree"):gsub("%s+", "")
 	if is_git_repo ~= "true" then
 		print("Not a git repo")
-		if callback then
-			callback(nil)
-		end
 		return
 	end
 
-	local git_remote = vim.fn.systemlist("git remote -v")
+	if vim.fn.executable("gh") ~= 1 then
+		print("gh CLI not found in PATH")
+		return
+	end
+
+	local github_remotes = get_github_remotes()
+	if #github_remotes == 0 then
+		print("No GitHub remotes found")
+		return
+	end
 
 	local menu_items = {}
-	for _, remote in ipairs(git_remote) do
-		table.insert(menu_items, Menu.item(remote))
+	for _, remote in ipairs(github_remotes) do
+		table.insert(menu_items, Menu.item(remote.name .. "  " .. remote.url))
 	end
 
 	local menu = Menu({
@@ -117,47 +158,54 @@ local build_github_url = function(start_line, end_line, callback)
 			submit = { "<CR>", "<Space>" },
 		},
 		on_submit = function(item)
-			local remote_name, remote_url = extract_remote_info(item.text)
+			local remote_name = item.text:match("^(%S+)")
+			local remote = vim.tbl_filter(function(r)
+				return r.name == remote_name
+			end, github_remotes)[1]
 
-			if not remote_name then
-				print("No remote name found")
-				if callback then
-					callback(nil)
-				end
+			if not remote then
+				print("No remote found")
 				return
 			end
 
-			local repo_url = get_http_repo_url(remote_url)
 			local branch = get_current_branch()
-			local commit_hash = get_commit_hash(remote_name, branch)
+			local commit_hash = get_commit_hash(remote.name, branch)
 			local relative_path = get_file_relative_path()
-			local url = build_url_with_lines(repo_url, commit_hash, relative_path, start_line, end_line)
 
-			print("URL: " .. url)
-			if callback then
-				callback(url)
+			if relative_path == "" then
+				print("File is not tracked by git")
+				return
 			end
+
+			if mode == "copy" then
+				local url, err = gh_browse(relative_path, start_line, end_line, remote.repo, commit_hash, true)
+				if not url then
+					print("Failed to generate URL: " .. (err or "unknown error"))
+					return
+				end
+				print("URL: " .. url)
+				copy_to_clipboard(url)
+				return
+			end
+
+			gh_browse(relative_path, start_line, end_line, remote.repo, commit_hash, false)
+			print("Opening in browser: " .. relative_path)
 		end,
 	})
 
 	menu:mount()
 end
 
-local mode_handlers = {
-	copy = copy_to_clipboard,
-	open = open_in_browser,
-}
-
---@param mode string
---@return nil
-local main = function(mode, start_line, end_line)
+---@param mode string
+---@param start_line number|nil
+---@param end_line number|nil
+local function main(mode, start_line, end_line)
 	if not start_line or not end_line then
 		start_line, end_line = get_cursor_line_range()
 	end
 
-	local handler = mode_handlers[mode]
-	if handler then
-		build_github_url(start_line, end_line, handler)
+	if mode == "copy" or mode == "open" then
+		build_github_url(start_line, end_line, mode)
 	end
 end
 
@@ -165,7 +213,7 @@ local M = {}
 
 M.setup = function()
 	vim.api.nvim_create_user_command("GRL", function(opts)
-		if not mode_handlers[opts.args] then
+		if opts.args ~= "copy" and opts.args ~= "open" then
 			print("Invalid mode. Usage: GRL copy|open")
 			return
 		end
@@ -175,7 +223,7 @@ M.setup = function()
 		range = true,
 		desc = "GitHub Remote Line - Generate GitHub URL for current line(s)",
 		complete = function()
-			return vim.tbl_keys(mode_handlers)
+			return { "copy", "open" }
 		end,
 	})
 end
