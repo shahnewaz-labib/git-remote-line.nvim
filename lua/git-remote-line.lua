@@ -108,9 +108,9 @@ end
 ---@return { name: string, url: string, repo: string }[]
 local function get_github_remotes()
 	local remotes = {}
-	for _, name in ipairs(vim.fn.systemlist("git remote")) do
-		local url = vim.fn.system("git remote get-url " .. vim.fn.shellescape(name)):gsub("%s+", "")
-		local repo = parse_github_repo(url)
+	for _, line in ipairs(vim.fn.systemlist({ "git", "remote", "-v" })) do
+		local name, url = line:match("^(%S+)%s+(%S+)%s+%(fetch%)")
+		local repo = url and parse_github_repo(url)
 		if repo then
 			table.insert(remotes, { name = name, url = url, repo = repo })
 		end
