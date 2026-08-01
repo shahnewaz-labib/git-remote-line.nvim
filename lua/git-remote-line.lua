@@ -162,14 +162,14 @@ local function build_github_url(start_line, end_line, mode)
 
 	local menu_items = {}
 	for _, remote in ipairs(github_remotes) do
-		table.insert(menu_items, Menu.item(remote.name .. "  " .. remote.url))
+		table.insert(menu_items, Menu.item(remote.name .. "  " .. remote.url, { remote = remote }))
 	end
 
-	local menu = Menu({
+	Menu({
 		position = "50%",
 		size = {
 			width = 80,
-			height = 10,
+			height = math.min(#menu_items, 10),
 		},
 		border = {
 			style = "single",
@@ -188,21 +188,9 @@ local function build_github_url(start_line, end_line, mode)
 			submit = { "<CR>", "<Space>" },
 		},
 		on_submit = function(item)
-			local remote_name = item.text:match("^(%S+)")
-			local remote = vim.tbl_filter(function(r)
-				return r.name == remote_name
-			end, github_remotes)[1]
-
-			if not remote then
-				print("No remote found")
-				return
-			end
-
-			share_lines(remote, start_line, end_line, mode)
+			share_lines(item.remote, start_line, end_line, mode)
 		end,
-	})
-
-	menu:mount()
+	}):mount()
 end
 
 local M = {}
