@@ -37,12 +37,13 @@ local function get_commit_hash(remote_name)
 		return vim.fn.system({ "git", "rev-parse", "HEAD" }):gsub("%s+", "")
 	end
 
-	local remote_branch_cmd = string.format(
-		"git ls-remote %s %s",
-		vim.fn.shellescape(remote_name),
-		vim.fn.shellescape(branch)
-	)
-	local out = vim.fn.system(remote_branch_cmd)
+	-- ponytail: local remote-tracking ref first; only hit the network if it's missing
+	local tracked = vim.fn.system({ "git", "rev-parse", "--verify", "--quiet", remote_name .. "/" .. branch })
+	if vim.v.shell_error == 0 then
+		return tracked:gsub("%s+", "")
+	end
+
+	local out = vim.fn.system({ "git", "ls-remote", remote_name, branch })
 	local remote_hash = vim.v.shell_error == 0 and out:match("^(%x+)")
 
 	if remote_hash then
