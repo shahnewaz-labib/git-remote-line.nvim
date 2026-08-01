@@ -6,7 +6,8 @@ Generate and share GitHub permalinks for code selections directly from Neovim.
 
 ## Prerequisites
 
-- [gh](https://cli.github.com/) needs to be set up
+- [gh](https://cli.github.com/) installed and authenticated
+- A GitHub remote (`origin`, `upstream`, etc.)
 
 ## Installation
 
@@ -37,6 +38,7 @@ Git Remote Line provides the :GRL command with the following options:
 
 When running the command:
 
-1. If there are multiple git remotes, a selection menu will appear
+1. If there are multiple GitHub remotes, a selection menu will appear
 2. Select the remote you want to use
-3. The URL will be generated and either copied or opened based on your command
+3. `gh browse` generates a commit-pinned permalink for the current file and line(s)
+4. The URL is either copied to the clipboard or opened in your browser
